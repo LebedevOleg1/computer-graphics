@@ -9,6 +9,7 @@ using namespace std;
 
 const int W = 800;
 const int H = 600;
+const double TOLERANCE = 0.5;
 
 struct Color {
     unsigned char r, g, b;
@@ -17,6 +18,22 @@ struct Color {
 struct Point {
     double x, y;
 };
+
+Point operator+(Point a, Point b) { return {a.x + b.x, a.y + b.y}; }
+Point operator-(Point a, Point b) { return {a.x - b.x, a.y - b.y}; }
+Point operator*(Point a, double k) { return {a.x * k, a.y * k}; }
+Point operator/(Point a, double k) { return {a.x / k, a.y / k}; }
+
+double dist(Point a, Point b) {
+    return sqrt(pow(a.x - b.x, 2) + pow(a.y - b.y, 2));
+}
+
+double point_line_dist(Point p, Point a, Point b) {
+    double area = abs((b.x - a.x) * (a.y - p.y) - (a.x - p.x) * (b.y - a.y));
+    double d = dist(a, b);
+    if (d < 1e-5) return dist(p, a);
+    return area / d;
+}
 
 class Image {
     vector<Color> pixels;
@@ -64,12 +81,15 @@ void draw_line(Image& img, int x0, int y0, int x1, int y1, Color c) {
 void draw_poly(Image& img, const vector<Point>& p, Color c) {
     if (p.empty()) return;
     for (size_t i = 0; i < p.size(); ++i) {
-        draw_line(img, p[i].x, p[i].y, p[(i + 1) % p.size()].x, p[(i + 1) % p.size()].y, c);
+        draw_line(img, round(p[i].x), round(p[i].y), 
+                       round(p[(i + 1) % p.size()].x), round(p[(i + 1) % p.size()].y), c);
     }
 }
 
+
 Point intersect_lines(Point a1, Point a2, Point b1, Point b2) {
     double det = (a1.x - a2.x) * (b1.y - b2.y) - (a1.y - a2.y) * (b1.x - b2.x);
+    if (abs(det) < 1e-9) return a1;
     double t = ((a1.x - b1.x) * (b1.y - b2.y) - (a1.y - b1.y) * (b1.x - b2.x)) / det;
     return {a1.x + t * (a2.x - a1.x), a1.y + t * (a2.y - a1.y)};
 }
@@ -79,7 +99,21 @@ bool is_inside(Point p, Point edge_start, Point edge_end) {
            (edge_end.y - edge_start.y) * (p.x - edge_start.x) >= 0;
 }
 
-vector<Point> clip_poly(const vector<Point>& subject, const vector<Point>& clip) {
+void ensure_ccw(vector<Point>& p) {
+    double area = 0;
+    for (size_t i = 0; i < p.size(); ++i) {
+        Point p1 = p[i];
+        Point p2 = p[(i + 1) % p.size()];
+        area += (p2.x - p1.x) * (p2.y + p1.y);
+    }
+    if (area > 0) {
+        reverse(p.begin(), p.end());
+    }
+}
+
+vector<Point> clip_poly(vector<Point> subject, vector<Point> clip) {
+    ensure_ccw(clip);
+
     vector<Point> out = subject;
     for (size_t i = 0; i < clip.size(); ++i) {
         Point edge1 = clip[i];
@@ -106,6 +140,7 @@ vector<Point> clip_poly(const vector<Point>& subject, const vector<Point>& clip)
 }
 
 void fill_poly(Image& img, const vector<Point>& p, Color c) {
+    if (p.size() < 3) return;
     int min_y = H, max_y = 0;
     for(auto v : p) {
         if(v.y < min_y) min_y = v.y;
@@ -128,35 +163,55 @@ void fill_poly(Image& img, const vector<Point>& p, Color c) {
     }
 }
 
-void task1() {
+void test_intersection(string filename, vector<Point> subj, vector<Point> clip) {
     Image img;
-    vector<Point> p1 = {{100, 100}, {400, 100}, {400, 400}, {100, 400}};
-    vector<Point> p2 = {{250, 50}, {550, 250}, {250, 550}, {50, 250}};
+    draw_poly(img, subj, {255, 0, 0});
+    draw_poly(img, clip, {0, 0, 255});
 
-    draw_poly(img, p1, {255, 0, 0});
-    draw_poly(img, p2, {0, 0, 255});
-
-    vector<Point> res = clip_poly(p1, p2);
+    vector<Point> res = clip_poly(subj, clip);
     
     if(!res.empty()) {
         fill_poly(img, res, {0, 255, 0});
-        draw_poly(img, res, {0, 0, 0});
+        draw_poly(img, res, {0, 100, 0});
     }
-    
-    img.save("intersect.ppm");
+    img.save(filename);
 }
 
-Point bspline_calc(Point p0, Point p1, Point p2, Point p3, double t) {
+void task1() {
+    vector<Point> p1 = {{100, 100}, {400, 100}, {400, 400}, {100, 400}};
+    vector<Point> p2 = {{250, 50}, {550, 250}, {250, 550}, {50, 250}};
+    test_intersection("task1_normal.ppm", p1, p2);
+
+    vector<Point> clip_cw = {{50, 250}, {250, 550}, {550, 250}, {250, 50}};
+    test_intersection("task1_cw_clip.ppm", p1, clip_cw);
+
+    vector<Point> line_poly = {{150, 250}, {500, 250}, {500, 250}};
+    test_intersection("task1_degenerate.ppm", line_poly, p2);
+}
+
+Point bspline_point(Point p0, Point p1, Point p2, Point p3, double t) {
     double it = 1.0 - t;
     double b0 = it * it * it / 6.0;
     double b1 = (3 * t * t * t - 6 * t * t + 4) / 6.0;
     double b2 = (-3 * t * t * t + 3 * t * t + 3 * t + 1) / 6.0;
     double b3 = t * t * t / 6.0;
     
-    return {
-        b0 * p0.x + b1 * p1.x + b2 * p2.x + b3 * p3.x,
-        b0 * p0.y + b1 * p1.y + b2 * p2.y + b3 * p3.y
-    };
+    return p0 * b0 + p1 * b1 + p2 * b2 + p3 * b3;
+}
+
+void draw_spline_recursive(Image& img, Point p0, Point p1, Point p2, Point p3, double t_start, double t_end) {
+    Point start = bspline_point(p0, p1, p2, p3, t_start);
+    Point end   = bspline_point(p0, p1, p2, p3, t_end);
+    
+    double t_mid = (t_start + t_end) / 2.0;
+    Point mid = bspline_point(p0, p1, p2, p3, t_mid);
+
+    if (point_line_dist(mid, start, end) < TOLERANCE) {
+        draw_line(img, round(start.x), round(start.y), round(end.x), round(end.y), {255, 0, 0});
+    } else {
+        draw_spline_recursive(img, p0, p1, p2, p3, t_start, t_mid);
+        draw_spline_recursive(img, p0, p1, p2, p3, t_mid, t_end);
+    }
 }
 
 void task2() {
@@ -178,10 +233,7 @@ void task2() {
     }
 
     for (size_t i = 0; i < pts.size() - 3; ++i) {
-        for (double t = 0; t <= 1.0; t += 0.01) {
-            Point p = bspline_calc(pts[i], pts[i + 1], pts[i + 2], pts[i + 3], t);
-            img.set(p.x, p.y, {255, 0, 0});
-        }
+        draw_spline_recursive(img, pts[i], pts[i + 1], pts[i + 2], pts[i + 3], 0.0, 1.0);
     }
     img.save("spline.ppm");
 }
@@ -198,7 +250,6 @@ void draw_hist(Image& img, int* hist, int x_offset, int y_offset, Color c) {
 
 void task3() {
     Image img;
-    
     for(int y = 0; y < 300; ++y) {
         for(int x = 0; x < W; ++x) {
             unsigned char r = x % 256;
@@ -209,7 +260,6 @@ void task3() {
     }
 
     int hY[256] = {0}, hCb[256] = {0}, hCr[256] = {0};
-    
     for(int y = 0; y < 300; ++y) {
         for(int x = 0; x < W; ++x) {
             unsigned char r = x % 256;
@@ -224,20 +274,12 @@ void task3() {
             if (Cb < 0) Cb = 0; if (Cb > 255) Cb = 255;
             if (Cr < 0) Cr = 0; if (Cr > 255) Cr = 255;
 
-            ++hY[Y];
-            ++hCb[Cb];
-            ++hCr[Cr];
+            ++hY[Y]; ++hCb[Cb]; ++hCr[Cr];
         }
     }
-
     draw_hist(img, hY,  50, 550, {100, 100, 100});
     draw_hist(img, hCb, 320, 550, {0, 0, 255});
     draw_hist(img, hCr, 590, 550, {255, 0, 0});
-
-    draw_line(img, 50, 550, 306, 550, {0, 0, 0});
-    draw_line(img, 320, 550, 576, 550, {0, 0, 0});
-    draw_line(img, 590, 550, 846, 550, {0, 0, 0});
-
     img.save("hist.ppm");
 }
 
