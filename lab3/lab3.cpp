@@ -3,6 +3,7 @@
 #include <fstream>
 #include <cmath>
 #include <algorithm>
+#include <string>
 
 using namespace std;
 
@@ -71,7 +72,7 @@ void draw_poly_outline(Image& img, const vector<Point>& pts, Color c) {
     for (size_t i = 0; i < pts.size(); ++i) {
         Point p1 = pts[i];
         Point p2 = pts[(i + 1) % pts.size()];
-        draw_line(img, (int)p1.x, (int)p1.y, (int)p2.x, (int)p2.y, c);
+        draw_line(img, round(p1.x), round(p1.y), round(p2.x), round(p2.y), c);
     }
 }
 
@@ -83,7 +84,7 @@ bool is_convex(const vector<Point>& pts) {
     if (pts.size() < 3) return false;
     bool has_pos = false;
     bool has_neg = false;
-    for (size_t i = 0; i < pts.size(); i++) {
+    for (size_t i = 0; i < pts.size(); ++i) {
         double cp = cross_product(pts[i], pts[(i + 1) % pts.size()], pts[(i + 2) % pts.size()]);
         if (cp > 0) has_pos = true;
         if (cp < 0) has_neg = true;
@@ -104,7 +105,7 @@ bool is_simple(const vector<Point>& pts) {
     if (n < 3) return true;
     for (size_t i = 0; i < n; ++i) {
         for (size_t j = i + 2; j < n; ++j) {
-            if (i == 0 && j == n - 1) continue; 
+            if (i == 0 && j == n - 1) continue;
             if (segments_intersect(pts[i], pts[(i+1)%n], pts[j], pts[(j+1)%n])) {
                 return false; 
             }
@@ -116,7 +117,7 @@ bool is_simple(const vector<Point>& pts) {
 int get_winding(double x, double y, const vector<Point>& pts) {
     int wn = 0;
     size_t n = pts.size();
-    for (size_t i = 0; i < n; i++) {
+    for (size_t i = 0; i < n; ++i) {
         Point p1 = pts[i];
         Point p2 = pts[(i + 1) % n];
         
@@ -138,6 +139,10 @@ int get_winding(double x, double y, const vector<Point>& pts) {
 }
 
 void fill_poly(Image& img, const vector<Point>& pts, bool eo_mode, Color c) {
+    draw_poly_outline(img, pts, c);
+
+    if (pts.size() < 3) return;
+
     double min_x = W, max_x = 0, min_y = H, max_y = 0;
     for (const auto& p : pts) {
         if (p.x < min_x) min_x = p.x;
@@ -151,49 +156,65 @@ void fill_poly(Image& img, const vector<Point>& pts, bool eo_mode, Color c) {
     int start_y = max(0, (int)min_y);
     int end_y = min(H - 1, (int)max_y);
 
-    for (int y = start_y; y <= end_y; y++) {
-        for (int x = start_x; x <= end_x; x++) {
+    for (int y = start_y; y <= end_y; ++y) {
+        for (int x = start_x; x <= end_x; ++x) {
             int wn = get_winding(x + 0.5, y + 0.5, pts);
-            bool draw = false;
+            bool inside = false;
             
             if (eo_mode) {
-                if (wn % 2 != 0) draw = true;
+                if (wn % 2 != 0) inside = true;
             } else {
-                if (wn != 0) draw = true;
+                if (wn != 0) inside = true;
             }
 
-            if (draw) img.set(x, y, c);
+            if (inside) img.set(x, y, c);
         }
     }
+}
+
+void print_poly_info(const string& name, const vector<Point>& pts) {
+    cout << endl;
+    cout << "Polygon: " << name << endl;
+    cout << "  - Type: " << (is_simple(pts) ? "Simple" : "Complex (Self-intersecting)") << endl;
+    cout << "  - Convexity: " << (is_convex(pts) ? "Convex" : "Non-convex") << endl;
+    cout << "  - Vertices: " << pts.size() << endl;
+    cout << endl;
 }
 
 int main() {
     Image img;
 
     img.clear({0, 0, 0});
-    draw_line(img, 400, 300, 400, 50,  {255, 255, 255});
-    draw_line(img, 400, 300, 700, 300, {255, 255, 255});
-    draw_line(img, 400, 300, 600, 100, {255, 255, 0});
-    draw_line(img, 400, 300, 200, 500, {0, 255, 255});
+    draw_line(img, 100, 100, 700, 500, {255, 255, 255});
+    draw_line(img, 100, 500, 700, 100, {255, 255, 0});
+    draw_line(img, 400, 50, 400, 550, {0, 255, 255});
+    draw_line(img, 100, 300, 700, 300, {255, 0, 255});
     img.save("1_lines.ppm");
 
     img.clear({255, 255, 255});
     vector<Point> triangle = {{100, 100}, {500, 200}, {300, 500}};
     
+    print_poly_info("Triangle", triangle);
     fill_poly(img, triangle, true, {0, 200, 0}); 
-    draw_poly_outline(img, triangle, {0, 0, 0});
+    draw_poly_outline(img, triangle, {0, 0, 0}); 
     img.save("2_convex.ppm");
 
     vector<Point> star;
     double cx = 400, cy = 300, r = 200;
+    
+    vector<Point> temp_pts;
     for(int i = 0; i < 5; ++i) {
         double a = -M_PI/2 + i * (2 * M_PI / 5.0);
-        star.push_back({cx + r * cos(a), cy + r * sin(a)});
+        temp_pts.push_back({cx + r * cos(a), cy + r * sin(a)});
     }
-    swap(star[1], star[2]);
-    swap(star[2], star[3]);
-    swap(star[3], star[4]);
-    swap(star[4], star[1]);
+
+    star.push_back(temp_pts[0]);
+    star.push_back(temp_pts[2]);
+    star.push_back(temp_pts[4]);
+    star.push_back(temp_pts[1]);
+    star.push_back(temp_pts[3]);
+
+    print_poly_info("Star (Pentagram)", star);
 
     img.clear({50, 50, 50});
     fill_poly(img, star, true, {100, 100, 255});
@@ -204,6 +225,13 @@ int main() {
     fill_poly(img, star, false, {255, 100, 100});
     draw_poly_outline(img, star, {0, 255, 0});
     img.save("3_complex_nzw.ppm");
+
+    vector<Point> degenerate = {{100, 300}, {400, 300}, {700, 300}}; 
+    print_poly_info("Degenerate (Flat line)", degenerate);
+    
+    img.clear({0, 0, 0});
+    fill_poly(img, degenerate, true, {255, 255, 0}); 
+    img.save("4_degenerate.ppm");
 
     return 0;
 }
